@@ -1,23 +1,44 @@
-from fastapi import FastAPI
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from app.config import settings
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-app = FastAPI(title=settings.app_name, debug=settings.debug)
+from app.api.routes import debug
+from app.browser.manager import BrowserManager
+
+browser_manager = BrowserManager()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Start Playwright on startup and release browser on shutdown."""
+
+    app.state.browser_manager = browser_manager
+    await browser_manager.start()  # launches a headless chromium browser
+    yield
+    await browser_manager.stop()
+
+
+app = FastAPI(title=settings.app_name, debug=settings.debug, lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(debug.router)  # /debug/navigate
 
 
 @app.get("/health")
 async def health_check() -> dict[str, str]:
     """Liveness check for the agent API"""
 
-    return {"status": "ok"}
+    return {"status": "ok", "browser": "up" if browser_manager.is_running else "down"}
 
 
 @app.get("/")
